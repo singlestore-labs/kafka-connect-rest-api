@@ -1,5 +1,9 @@
 # REST API Source Connector for SingleStore
 
+**Attention**: The code in this repository is intended for experimental use only and is not fully tested, documented, or
+supported by SingleStore. Visit the [SingleStore Forums](https://www.singlestore.com/forum/) to ask questions about this
+repository.
+
 A Kafka Connect source connector that reads records from a REST API and loads them into SingleStore through a [connector pipeline](https://docs.singlestore.com/db/v10/load-data/data-sources/create-a-custom-connector-pipeline/). Each record in the response becomes one row.
 
 **Connector class:** `com.singlestore.kafka.connect.rest.RestSourceConnector`
@@ -394,3 +398,19 @@ e2e/                              end-to-end test in a real SingleStore
 
 - Unit tests: `mvn verify`. They use the JDK's built-in HTTP server as a mock API.
 - End-to-end test: `e2e/run-e2e.sh`. Needs only Docker. It builds the jar, starts the `singlestoredb-dev` image and the mock API in `e2e/mock_api.py`, installs the jar, and runs every pagination type, every auth type except SSWS and raw header (covered by unit tests), POST bodies, CSV, time windows, resuming after a failed page, retries after HTTP 503, and `repeat` mode. Add `--keep` to leave the containers running.
+
+## Release process
+
+To release a new version, push a version tag using semantic versioning with a `v` prefix (`v<major>.<minor>.<patch>`, for example `v1.2.3`):
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The package version is derived from the tag (the leading `v` is stripped). This triggers the [CI workflow](.github/workflows/ci.yml), which:
+
+- Runs tests
+- Builds the connector JAR with the release version
+- Signs the JAR with Azure Trusted Signing and verifies the signature
+- Creates a [GitHub Release](https://github.com/singlestore-labs/kafka-connect-rest-api/releases) with auto-generated release notes and the signed JAR (`kafka-connect-rest-<version>.jar`)

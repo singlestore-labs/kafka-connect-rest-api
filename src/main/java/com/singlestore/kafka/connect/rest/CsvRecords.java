@@ -38,6 +38,7 @@ final class CsvRecords {
         this.reader = CsvMapper.builder()
                 .enable(CsvParser.Feature.SKIP_EMPTY_LINES)
                 .enable(CsvParser.Feature.INSERT_NULLS_FOR_MISSING_COLUMNS)
+                .disable(CsvParser.Feature.ALLOW_TRAILING_COMMA)
                 .build()
                 .readerFor(JsonNode.class)
                 .with(schema);

@@ -141,6 +141,7 @@ CSV values are strings; SingleStore converts them to the column types on load. A
 |------|-------------|---------|
 | `rest.fetch.mode` | `once` or `repeat`. | `once` |
 | `rest.repeat.interval.ms` | With `repeat`: wait between the end of one fetch and the start of the next. 1000 to 31536000000 (365 days). | `3600000` (1 h) |
+| `rest.poll.timeout.ms` | Maximum time one `poll()` spends skipping empty pages before returning. | `60000` (1 min) |
 | `rest.window.start.initial` | Value of `{window_start}` for the first fetch: an ISO-8601 time (`2026-01-01T00:00:00Z`) or a duration before the first fetch (`P7D`, `PT6H`). Required when `{window_start}` is used. | |
 | `rest.window.format` | How the placeholders are written: `iso` (`2026-01-01T00:00:00Z`), `epoch_seconds`, `epoch_millis`, or a pattern such as `yyyy-MM-dd` (UTC). | `iso` |
 | `kafka.topic` | Topic name set on each record. SingleStore only uses it as a label. | `rest-api` |

@@ -67,6 +67,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
     // Schedule
     public static final String FETCH_MODE = "rest.fetch.mode";
     public static final String REPEAT_INTERVAL_MS = "rest.repeat.interval.ms";
+    public static final String POLL_TIMEOUT_MS = "rest.poll.timeout.ms";
     public static final String WINDOW_START_INITIAL = "rest.window.start.initial";
     public static final String WINDOW_FORMAT = "rest.window.format";
 
@@ -173,6 +174,8 @@ public class RestSourceConnectorConfig extends AbstractConfig {
                     ConfigDef.Range.between(1_000L, MAX_REPEAT_INTERVAL_MS), Importance.MEDIUM,
                     "With rest.fetch.mode=repeat: time to wait after one full read finishes before the next "
                             + "one starts.")
+            .define(POLL_TIMEOUT_MS, Type.INT, 60_000, ConfigDef.Range.atLeast(1), Importance.LOW,
+                    "Maximum time one poll() spends skipping empty pages before returning.")
             .define(WINDOW_START_INITIAL, Type.STRING, "", Importance.MEDIUM,
                     "Value of " + TimeWindow.START + " for the first fetch: an ISO-8601 time such as "
                             + "2026-01-01T00:00:00Z, or a duration before the first fetch such as P7D or PT6H.")
@@ -217,6 +220,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
     // Schedule
     private final FetchMode fetchMode;
     private final long repeatIntervalMs;
+    private final long pollTimeoutMs;
     private final TimeWindow timeWindow;
     private final boolean usesTimeWindow;
     private final String topic;
@@ -260,6 +264,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
         // Schedule
         this.fetchMode = FetchMode.valueOf(upper(FETCH_MODE));
         this.repeatIntervalMs = getLong(REPEAT_INTERVAL_MS);
+        this.pollTimeoutMs = getInt(POLL_TIMEOUT_MS);
         this.timeWindow = createTimeWindow();
         this.usesTimeWindow = TimeWindow.usesWindow(urlTemplate)
                 || (bodyTemplate != null && TimeWindow.usesWindow(bodyTemplate));
@@ -392,6 +397,10 @@ public class RestSourceConnectorConfig extends AbstractConfig {
 
     public long repeatIntervalMs() {
         return repeatIntervalMs;
+    }
+
+    public long pollTimeoutMs() {
+        return pollTimeoutMs;
     }
 
     public TimeWindow timeWindow() {

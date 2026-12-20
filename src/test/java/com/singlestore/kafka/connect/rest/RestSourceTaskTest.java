@@ -343,6 +343,40 @@ class RestSourceTaskTest {
     }
 
     @Test
+    void pollTimeoutEndsReadingPastEmptyPages() throws Exception {
+        api.respond(200, "{\"data\": [], \"next\": \"c2\"}")
+                .respond(200, "{\"data\": [{\"id\": 1}], \"next\": null}");
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(START);
+        java.time.Clock advancing = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return java.time.Instant.ofEpochMilli(now.getAndAdd(100));
+            }
+        };
+        RestSourceTask task = new RestSourceTask(advancing, 0);
+        task.initialize(context(null));
+        task.start(props("rest.records.path", "data", "rest.pagination.type", "cursor",
+                "rest.pagination.cursor.path", "next", "rest.pagination.param", "cursor",
+                "rest.poll.timeout.ms", "50"));
+
+        assertTrue(task.poll().isEmpty());
+        assertEquals(1, api.requestCount());
+        assertEquals(1, task.poll().size());
+        assertEquals(List.of("/items", "/items?cursor=c2"),
+                api.requests().stream().map(MockApi.Request::uri).toList());
+    }
+
+    @Test
     void errorsHideTheQueryCredentialEvenInTheApisOwnLinks() throws Exception {
         api.respond(200, "{\"items\": [{\"id\": 1}], \"next\": \"/items?api_key=k3y&q=a b\"}");
         RestSourceTask task = startTask(props("rest.records.path", "items", "rest.pagination.type", "next_url",

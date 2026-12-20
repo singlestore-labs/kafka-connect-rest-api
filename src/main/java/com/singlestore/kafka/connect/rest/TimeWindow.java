@@ -10,13 +10,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Fills the {@code {window_start}} and {@code {window_end}} placeholders in {@code rest.url} and
- * {@code rest.body}.
+ * Fills the {@code {window_start}} and {@code {window_end}} placeholders in
+ * {@link RestSourceConnectorConfig#URL rest.url} and {@link RestSourceConnectorConfig#BODY rest.body}.
  *
  * <p>Each fetch reads a time window. Its end is the time the fetch started; its start is the end
- * of the previous finished fetch, or {@code rest.window.start.initial} for the first fetch. In
- * {@code repeat} mode each fetch therefore asks only for what changed since the previous fetch
- * started, without gaps. Window times are whole seconds, in UTC.
+ * of the previous finished fetch, or {@link RestSourceConnectorConfig#WINDOW_START_INITIAL
+ * rest.window.start.initial} for the first fetch. In {@code repeat} mode each fetch therefore asks
+ * only for what changed since the previous fetch started, without gaps. Window times are whole
+ * seconds, in UTC.
  */
 final class TimeWindow {
 
@@ -62,7 +63,7 @@ final class TimeWindow {
         return text.contains(START) || text.contains(END);
     }
 
-    /** Start of the first window, or null when rest.window.start.initial is not set. */
+    /** Start of the first window, or null when {@code rest.window.start.initial} is not set. */
     Instant initialStart(Instant firstWindowEnd) {
         if (initialStart.isEmpty()) {
             return null;
@@ -102,16 +103,15 @@ final class TimeWindow {
     }
 
     private String fill(String template, Instant start, Instant end, boolean encode) {
-        String text = template;
-        if (text.contains(START)) {
+        if (template.contains(START)) {
             String value = format(start);
-            text = text.replace(START, encode ? Urls.encode(value) : value);
+            template = template.replace(START, encode ? Urls.encode(value) : value);
         }
-        if (text.contains(END)) {
+        if (template.contains(END)) {
             String value = format(end);
-            text = text.replace(END, encode ? Urls.encode(value) : value);
+            template = template.replace(END, encode ? Urls.encode(value) : value);
         }
-        return text;
+        return template;
     }
 
     private static boolean isKeyword(String format) {

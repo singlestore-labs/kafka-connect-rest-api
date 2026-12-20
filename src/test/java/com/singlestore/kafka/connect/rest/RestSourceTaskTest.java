@@ -20,6 +20,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
@@ -63,7 +64,7 @@ class RestSourceTaskTest {
             assertNull(record.key());
             assertEquals(START, record.timestamp());
         }
-        assertEquals(Map.of("fetch_started_at", START, "record_index", 0L, "resume_url", url("/items")),
+        assertEquals(Map.of("fetch_started_at", START, "record_index", 0L, "fetch_completed_at", START),
                 records.get(0).sourceOffset());
         assertEquals(Map.of("fetch_started_at", START, "record_index", 1L, "fetch_completed_at", START),
                 records.get(1).sourceOffset());
@@ -261,7 +262,7 @@ class RestSourceTaskTest {
         List<SourceRecord> third = task.poll();
 
         assertEquals(List.of(2, 2, 1), List.of(first.size(), second.size(), third.size()));
-        assertEquals(url("/items?size=2&page=1"), first.get(0).sourceOffset().get("resume_url"));
+        assertEquals(url("/items?size=2&page=2"), first.get(0).sourceOffset().get("resume_url"));
         assertEquals(url("/items?size=2&page=2"), first.get(1).sourceOffset().get("resume_url"));
         assertEquals(url("/items?size=2&page=3"), second.get(1).sourceOffset().get("resume_url"));
         assertEquals(Map.of("fetch_started_at", START, "record_index", 4L, "fetch_completed_at", START),
@@ -302,30 +303,29 @@ class RestSourceTaskTest {
     void failedPageIsRequestedAgain() throws Exception {
         api.respond(200, "{\"items\": [{\"id\": 1}], \"next\": \"/items?p=2\"}")
                 .respond(503, "busy")
-                .respond(503, "busy")
                 .respond(200, "{\"items\": [{\"id\": 2}]}");
         RestSourceTask task = startTask(props("rest.records.path", "items", "rest.pagination.type", "next_url",
                 "rest.pagination.next.url.path", "next"), null);
 
-        // Reading ahead fails, but the page already read is still returned, pointing at page 2.
         List<SourceRecord> first = task.poll();
         assertEquals(url("/items?p=2"), first.get(0).sourceOffset().get("resume_url"));
         assertThrows(RetriableException.class, task::poll);
         assertEquals("{\"id\":2}", value(task.poll().get(0)));
-        assertEquals(List.of("/items", "/items?p=2", "/items?p=2", "/items?p=2"),
+        assertEquals(List.of("/items", "/items?p=2", "/items?p=2"),
                 api.requests().stream().map(MockApi.Request::uri).toList());
     }
 
     @Test
-    void emptyLastPageMarksTheFetchFinishedOnThePreviousPage() throws Exception {
+    void emptyLastPageFinishesTheFetchOnTheNextPoll() throws Exception {
         api.respond(200, "[{\"id\":1},{\"id\":2}]").respond(200, "[]");
         RestSourceTask task = startTask(props("rest.url", url("/items?size=2&page=1"),
                 "rest.pagination.type", "page", "rest.pagination.page.size", "2"), null);
 
         List<SourceRecord> records = task.poll();
 
-        assertEquals(START, records.get(1).sourceOffset().get("fetch_completed_at"));
-        assertNull(records.get(1).sourceOffset().get("resume_url"));
+        assertEquals(url("/items?size=2&page=2"), records.get(1).sourceOffset().get("resume_url"));
+        assertNull(records.get(1).sourceOffset().get("fetch_completed_at"));
+        assertTrue(task.poll().isEmpty());
         assertTrue(task.poll().isEmpty());
         assertEquals(2, api.requestCount());
     }
@@ -353,7 +353,8 @@ class RestSourceTaskTest {
 
         assertTrue(e.getMessage().contains("invalid next page URL"), e.getMessage());
         assertFalse(e.getMessage().contains("k3y"), e.getMessage());
-        assertNull(e.getCause());
+        assertNotNull(e.getCause());
+        assertFalse(e.getCause().getMessage().contains("k3y"), e.getCause().getMessage());
     }
 
     @Test

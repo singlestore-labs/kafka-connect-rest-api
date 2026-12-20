@@ -27,17 +27,16 @@ interface Paginator {
     RestRequest next(RestRequest request, RestResponse response, JsonNode json, int recordCount);
 
     static Paginator create(RestSourceConnectorConfig config) {
-        JsonPath hasMore = config.paginationHasMorePath().isEmpty()
-                ? null : new JsonPath(config.paginationHasMorePath());
+        JsonPath hasMore = config.paginationHasMorePath();
         switch (config.paginationType()) {
             case NONE:
                 return (request, response, json, recordCount) -> null;
             case LINK_HEADER:
                 return new LinkHeader();
             case NEXT_URL:
-                return new NextUrl(new JsonPath(config.paginationNextUrlPath()), hasMore);
+                return new NextUrl(config.paginationNextUrlPath(), hasMore);
             case CURSOR:
-                return new Cursor(new JsonPath(config.paginationCursorPath()), config.paginationParam(),
+                return new Cursor(config.paginationCursorPath(), config.paginationParam(),
                         config.paginationTarget(), hasMore);
             case PAGE:
                 return new Counter(config.paginationParam(), config.paginationTarget(), 1,
@@ -214,11 +213,12 @@ interface Paginator {
             try {
                 JsonNode node = body == null ? MAPPER.createObjectNode() : MAPPER.readTree(body);
                 if (!node.isObject()) {
-                    throw new ConnectException("rest.body must be a JSON object when rest.pagination.target is body");
+                    throw new ConnectException(RestSourceConnectorConfig.BODY
+                            + " must be a JSON object when " + RestSourceConnectorConfig.PAGINATION_TARGET + " is body");
                 }
                 return (ObjectNode) node;
             } catch (IOException e) {
-                throw new ConnectException("rest.body is not valid JSON", e);
+                throw new ConnectException(RestSourceConnectorConfig.BODY + " is not valid JSON", e);
             }
         }
     }

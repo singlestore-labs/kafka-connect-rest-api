@@ -6,5 +6,5 @@ import java.net.URI;
  * One page request: the URL (never containing a {@code query_param} credential) and the JSON
  * body, which is null when there is none.
  */
-record RestRequest(URI url, String body) {
+public record RestRequest(URI url, String body) {
 }

@@ -12,7 +12,8 @@ import java.util.List;
  */
 final class Urls {
 
-    /** Characters left as they are when a value is put into a URL. Everything else is percent-encoded. */
+    /** Characters left as they are when a value is put into a URL.
+     * Everything else except letters and digits is percent-encoded. */
     private static final String SAFE_CHARACTERS = "-._~:@!$'()*,;/";
 
     private Urls() {
@@ -35,11 +36,9 @@ final class Urls {
         List<String> pairs = new ArrayList<>();
         boolean replaced = false;
         for (String pair : queryPairs(url)) {
-            if (name.equals(decode(nameOf(pair)))) {
-                if (!replaced) {
-                    pairs.add(encoded);
-                    replaced = true;
-                }
+            if (name.equals(decode(nameOf(pair))) && !replaced) {
+                pairs.add(encoded);
+                replaced = true;
             } else {
                 pairs.add(pair);
             }
@@ -64,7 +63,7 @@ final class Urls {
     /**
      * Resolves a link from the API against the current URL, following RFC 3986.
      *
-     * <p>{@link URI#resolve} follows the older RFC 2396: it drops the last path segment for a
+     * <p>{@link URI#resolve(URI)} follows the older RFC 2396: it drops the last path segment for a
      * query-only link such as {@code ?page=2}, and joins a relative path to a URL with no path
      * without a slash. Both cases are handled here.
      *

@@ -9,7 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Finds the records in a parsed JSON response, using the dotted {@code rest.records.path}.
+ * Finds the records in a parsed JSON response, using the dotted
+ * {@link RestSourceConnectorConfig#RECORDS_PATH rest.records.path}.
  *
  * <p>The value found at the path decides the records:
  * <ul>
@@ -25,8 +26,8 @@ class RecordExtractor {
 
     private final JsonPath path;
 
-    RecordExtractor(String path) {
-        this.path = new JsonPath(path);
+    RecordExtractor(JsonPath path) {
+        this.path = path;
     }
 
     List<JsonNode> extract(JsonNode response) {

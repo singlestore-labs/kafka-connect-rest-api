@@ -1,12 +1,20 @@
 package com.singlestore.kafka.connect.rest;
 
+import org.apache.kafka.connect.errors.ConnectException;
+import org.apache.kafka.connect.errors.RetriableException;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RequestAuthTest {
 
@@ -57,6 +65,33 @@ class RequestAuthTest {
         RequestAuth auth = auth("rest.auth.type", "basic", "rest.auth.username", "u5er", "rest.auth.password", "pa55");
 
         assertEquals("login [hidden]/[hidden] failed", auth.redact("login u5er/pa55 failed"));
+    }
+
+    @Test
+    void redactExceptionReturnsSameInstanceWhenNoSecretMentioned() {
+        RequestAuth auth = auth("rest.auth.type", "bearer", "rest.auth.token", "s3cr3t");
+        ConnectException e = new ConnectException("plain failure", new IOException("timeout"));
+
+        assertSame(e, auth.redact(e));
+    }
+
+    @Test
+    void redactExceptionPreservesCauseChainAndStackTraces() {
+        RequestAuth auth = auth("rest.auth.type", "bearer", "rest.auth.token", "s3cr3t");
+        IOException root = new IOException("connection reset");
+        IllegalStateException middle = new IllegalStateException("bad token s3cr3t", root);
+        RetriableException top = new RetriableException("request failed", middle);
+
+        ConnectException redacted = auth.redact(top);
+
+        assertInstanceOf(RetriableException.class, redacted);
+        assertEquals("request failed", redacted.getMessage());
+        assertArrayEquals(top.getStackTrace(), redacted.getStackTrace());
+        assertNotNull(redacted.getCause());
+        assertTrue(redacted.getCause().getMessage().contains("IllegalStateException"));
+        assertTrue(redacted.getCause().getMessage().contains("bad token [hidden]"));
+        assertArrayEquals(middle.getStackTrace(), redacted.getCause().getStackTrace());
+        assertSame(root, redacted.getCause().getCause());
     }
 
     private static RequestAuth auth(String... settings) {

@@ -1,6 +1,5 @@
 package com.singlestore.kafka.connect.rest;
 
-import com.singlestore.kafka.connect.rest.RestSourceConnectorConfig.AuthType;
 import org.apache.kafka.connect.errors.ConnectException;
 import org.apache.kafka.connect.errors.RetriableException;
 
@@ -33,8 +32,19 @@ final class RequestAuth {
     }
 
     static RequestAuth from(RestSourceConnectorConfig config) {
-        RequestAuth auth = create(config);
-        for (String secret : List.of(config.authToken(), config.authUsername(), config.authPassword())) {
+        String token = config.authToken();
+        RequestAuth auth = switch (config.authType()) {
+            case BEARER -> new RequestAuth(Map.of("Authorization", "Bearer " + token), null, null);
+            case SSWS -> new RequestAuth(Map.of("Authorization", "SSWS " + token), null, null);
+            case RAW_HEADER -> new RequestAuth(Map.of(config.authHeaderName(), token), null, null);
+            case BASIC -> new RequestAuth(Map.of("Authorization", "Basic " + Base64.getEncoder().encodeToString(
+                    (config.authUsername() + ":" + config.authPassword()).getBytes(StandardCharsets.UTF_8))),
+                    null, null);
+            case QUERY_PARAM -> new RequestAuth(Map.of(), config.authQueryParam(), token);
+            case NONE -> new RequestAuth(Map.of(), null, null);
+            default -> throw new IllegalArgumentException("Unsupported auth type " + config.authType());
+        };
+        for (String secret : List.of(token, config.authUsername(), config.authPassword())) {
             if (!secret.isEmpty()) {
                 auth.secrets.add(secret);
                 // The form a query_param token takes inside a URL.
@@ -42,32 +52,6 @@ final class RequestAuth {
             }
         }
         return auth;
-    }
-
-    private static RequestAuth create(RestSourceConnectorConfig config) {
-        AuthType type = config.authType();
-        switch (type) {
-            case BEARER:
-                return header("Authorization", "Bearer " + config.authToken());
-            case SSWS:
-                return header("Authorization", "SSWS " + config.authToken());
-            case RAW_HEADER:
-                return header(config.authHeaderName(), config.authToken());
-            case BASIC:
-                String credentials = config.authUsername() + ":" + config.authPassword();
-                return header("Authorization",
-                        "Basic " + Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8)));
-            case QUERY_PARAM:
-                return new RequestAuth(Map.of(), config.authQueryParam(), config.authToken());
-            case NONE:
-                return new RequestAuth(Map.of(), null, null);
-            default:
-                throw new IllegalArgumentException("Unsupported auth type " + type);
-        }
-    }
-
-    private static RequestAuth header(String name, String value) {
-        return new RequestAuth(Map.of(name, value), null, null);
     }
 
     Map<String, String> headers() {
@@ -95,18 +79,47 @@ final class RequestAuth {
 
     /**
      * Returns the exception unchanged when neither it nor its causes mention a secret, or else
-     * a copy of the same kind with the secrets hidden and without the causes.
+     * a copy of the same kind with secrets hidden while preserving stack traces and causes.
      */
     ConnectException redact(ConnectException e) {
-        boolean mentionsSecret = false;
-        for (Throwable t = e; t != null; t = t.getCause()) {
-            String message = String.valueOf(t.getMessage());
-            mentionsSecret |= !redact(message).equals(message);
-        }
-        if (!mentionsSecret) {
+        if (secrets.isEmpty()) {
             return e;
         }
-        String message = redact(String.valueOf(e.getMessage()));
-        return e instanceof RetriableException ? new RetriableException(message) : new ConnectException(message);
+        Throwable cause = redactCause(e.getCause());
+        if (cause == e.getCause() && !containsSecret(e.getMessage())) {
+            return e;
+        }
+        String message = e.getMessage() == null ? null : redact(e.getMessage());
+        ConnectException copy = e instanceof RetriableException
+                ? new RetriableException(message, cause)
+                : new ConnectException(message, cause);
+        copy.setStackTrace(e.getStackTrace());
+        return copy;
+    }
+
+    private Throwable redactCause(Throwable t) {
+        if (t == null) {
+            return null;
+        }
+        Throwable cause = redactCause(t.getCause());
+        if (cause == t.getCause() && !containsSecret(t.getMessage())) {
+            return t;
+        }
+        String message = t.getClass().getName() + ": " + redact(String.valueOf(t.getMessage()));
+        Throwable copy = new RuntimeException(message, cause);
+        copy.setStackTrace(t.getStackTrace());
+        return copy;
+    }
+
+    private boolean containsSecret(String text) {
+        if (text == null) {
+            return false;
+        }
+        for (String secret : secrets) {
+            if (text.contains(secret)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

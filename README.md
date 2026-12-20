@@ -14,8 +14,8 @@ It covers the HTTP side of the `ApiIngestor` Airflow operator: GET and POST requ
 ## How it works
 
 - A **fetch** reads all of the endpoint's data, page by page. For each page the connector sends the request, finds the records, and works out the request for the next page.
-- Each page with records is one SingleStore batch. The batch and its offset are committed together, so after a failure the pipeline resumes from the page that failed.
-- The connector reads one page ahead (skipping empty pages), so it knows whether a page is the last one with data. Each page is still requested once per fetch.
+- Each page with records is one SingleStore batch. Every record in the batch stores that next page as its offset, and the batch and its offset are committed together, so after a failure the pipeline resumes from the page that failed.
+- Empty pages in the middle of a fetch are skipped. The next page is not requested until the following poll, which is also what marks the fetch finished when nothing is left.
 - Records come from a JSON response (`rest.records.path`) or a CSV response (one object per row, keyed by the header row).
 - Each record is emitted as its JSON text (UTF-8 bytes). Text is kept as sent, and numbers stay numerically exact: large integers and decimals are never rounded to floating point (`0.0000001` may be written as `1E-7`).
 - A JSON body must be a single JSON value. Anything after it, such as NDJSON lines or trailing text, fails the fetch instead of being silently dropped.
@@ -189,7 +189,7 @@ START PIPELINE users FOREGROUND;
 SELECT id, name, email FROM users;
 ```
 
-`CREATE INFERRED PIPELINE` reads one batch (the first page with records, plus the page read ahead) to infer the schema and discards it, so those pages are requested twice in total. Inference guesses types from that sample; for example an integer too large for `BIGINT` becomes `DOUBLE` and loses precision. Use an explicit table for production.
+`CREATE INFERRED PIPELINE` reads one batch (the first page with records) to infer the schema and discards it, so that page is requested again when the pipeline runs. Inference guesses types from that sample; for example an integer too large for `BIGINT` becomes `DOUBLE` and loses precision. Use an explicit table for production.
 
 ### Production: GitHub REST with a bearer token and Link header paging
 
@@ -333,8 +333,8 @@ The source partition is `{"url": "<rest.url>"}`, exactly as configured (placehol
 | `fetch_started_at` | when the fetch started (epoch ms); identifies the fetch |
 | `record_index` | position of the record in the fetch |
 | `window_start`, `window_end` | the fetch's time window (epoch ms), when the placeholders are used |
-| `resume_url`, `resume_body` | the request to send to carry on: the record's own page, or on a page's last record the next page with records |
-| `fetch_completed_at` | on the last record of a fetch, instead of `resume_url` |
+| `resume_url`, `resume_body` | the next page's request. Every record of a page carries the same one. |
+| `fetch_completed_at` | set instead of `resume_url` when the page has no next page |
 
 SingleStore stores the last record's offset of each successful batch, that is, of each page:
 
@@ -358,7 +358,7 @@ SELECT BATCH_ID, ERROR_MESSAGE FROM information_schema.PIPELINES_ERRORS WHERE PI
 
 - Network errors, timeouts, and HTTP 429/500/502/503/504 are retriable. Other non-2xx responses, invalid JSON or CSV, and pagination that does not move on are not.
 - Either kind fails the batch. The error message names the request, the HTTP status and the start of the response body, for example `GET https://api.example.com/v1/items?page=3 returned HTTP 503: {"error": "unavailable"}`.
-- The connector does not retry inside a batch. If reading ahead fails, the page already read is still loaded and the failing page is requested again in the next batch. A retriable failure is reported after a 1 second pause, so plain Kafka Connect, which retries at once, does not hit the API in a tight loop.
+- The connector does not retry inside a batch. A failed request fails the batch, and the same page is requested again when the batch is retried. A retriable failure is reported after a 1 second pause, so plain Kafka Connect, which retries at once, does not hit the API in a tight loop.
 - SingleStore retries a failed batch with a growing delay and restarts the task, which carries on from the last committed page. No data is skipped and nothing is loaded twice by the retry.
 - If the batch still fails after `pipelines_max_retries_per_batch_partition` retries (default 4; about 40 seconds in tests), SingleStore stops the pipeline in the `Error` state (`pipelines_stop_on_error`, default `ON`). It does not restart on its own. Once the API works again, run `START PIPELINE` and it resumes from the last committed page.
 
@@ -368,7 +368,7 @@ SingleStore writes each batch and its offset in one transaction, and the connect
 
 ### Memory
 
-SingleStore starts the connector JVM with a 128 MB heap by default (engine variable `pipelines_cdc_java_heap_size`). Up to two pages (the current one and the one read ahead) are held in memory, so very large pages can run out of memory. Request smaller pages or raise `pipelines_cdc_java_heap_size`.
+SingleStore starts the connector JVM with a 128 MB heap by default (engine variable `pipelines_cdc_java_heap_size`). One page is held in memory, so a very large page can run out of memory. Request smaller pages or raise `pipelines_cdc_java_heap_size`.
 
 ## Known limitations
 
@@ -384,6 +384,7 @@ src/main/java/com/singlestore/kafka/connect/rest/
   RestSourceConnector.java        connector: validates config, creates one task
   RestSourceConnectorConfig.java  settings and validation
   RestSourceTask.java             fetches, pages, offsets, SourceRecords
+  SourceOffset.java               the offset stored for one endpoint
   RestClient.java                 HTTP requests and error classification
   RequestAuth.java                credentials, kept out of offsets and errors
   Paginator.java                  link_header, next_url, cursor, page and offset pagination

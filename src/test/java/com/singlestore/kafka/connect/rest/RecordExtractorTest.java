@@ -54,7 +54,7 @@ class RecordExtractorTest {
 
     @Test
     void emptyBodyGivesNoRecords() {
-        assertTrue(new RecordExtractor("").extract(MissingNode.getInstance()).isEmpty());
+        assertTrue(new RecordExtractor(new JsonPath("")).extract(MissingNode.getInstance()).isEmpty());
     }
 
     @Test
@@ -70,7 +70,7 @@ class RecordExtractorTest {
     }
 
     private static List<String> extract(String path, String json) throws Exception {
-        return new RecordExtractor(path).extract(MAPPER.readTree(json)).stream()
+        return new RecordExtractor(new JsonPath(path)).extract(MAPPER.readTree(json)).stream()
                 .map(JsonNode::toString)
                 .toList();
     }

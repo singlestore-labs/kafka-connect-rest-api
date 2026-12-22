@@ -44,7 +44,7 @@ class CsvRecordsTest {
     void rejectsRowsWithMoreValuesThanTheHeader() {
         ConnectException e = assertThrows(ConnectException.class, () -> parse(',', "a\n1,2\n"));
 
-        assertTrue(e.getMessage().contains("row 2"), e.getMessage());
+        assertTrue(e.getMessage().contains("line: 2"), e.getMessage());
     }
 
     @Test

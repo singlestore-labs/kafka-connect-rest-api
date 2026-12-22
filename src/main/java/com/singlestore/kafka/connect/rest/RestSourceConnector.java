@@ -12,8 +12,6 @@ import java.util.Map;
 
 /**
  * Kafka Connect source connector that reads records from a REST API.
- *
- * <p>Use it in SingleStore as {@code LOAD DATA CONNECTOR 'RestSourceConnector'}.
  */
 public class RestSourceConnector extends SourceConnector {
 

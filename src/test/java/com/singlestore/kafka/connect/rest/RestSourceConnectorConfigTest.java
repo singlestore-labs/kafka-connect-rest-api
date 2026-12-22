@@ -46,7 +46,7 @@ class RestSourceConnectorConfigTest {
     }
 
     @Test
-    void ignoresSettingsMeantForSingleStore() {
+    void ignoresFrameworkSettings() {
         assertEquals(FetchMode.ONCE, config("tasks.max", "4", "output.value.field", "",
                 "connector.class", "RestSourceConnector").fetchMode());
     }

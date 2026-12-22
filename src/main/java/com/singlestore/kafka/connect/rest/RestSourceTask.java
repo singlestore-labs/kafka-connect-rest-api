@@ -34,8 +34,8 @@ import java.util.concurrent.TimeUnit;
  * Reads the configured endpoint and emits one {@link SourceRecord} per record.
  *
  * <p>A <em>fetch</em> reads all of the endpoint's data, page by page. Each poll() returns one
- * page with records, so each such page is one SingleStore batch, or an empty list when idle or
- * when a fetch finishes on an empty page. Empty pages in the middle of a fetch are skipped. With
+ * page with records (one batch), or an empty list when idle or when a fetch finishes on an empty
+ * page. Empty pages in the middle of a fetch are skipped. With
  * {@link RestSourceConnectorConfig#FETCH_MODE rest.fetch.mode} set to {@code once}, the task
  * fetches one time and then stays idle. With {@code repeat} it fetches again
  * {@link RestSourceConnectorConfig#REPEAT_INTERVAL_MS rest.repeat.interval.ms} after the previous
@@ -48,10 +48,10 @@ import java.util.concurrent.TimeUnit;
  * which identifies its fetch, its {@code record_index} within the fetch, and
  * {@code window_start}/{@code window_end} when the time window placeholders are used. It also says
  * where to resume: {@code resume_url} (and {@code resume_body} for POST) is the next page's
- * request, or {@code fetch_completed_at} when there is no next page. SingleStore stores the offset
- * of the last record in each successful batch, so a restarted task continues with the next page,
- * or knows that the fetch finished and when the next one is due. A fetch that returns no records
- * stores nothing, so after a restart the task fetches again.
+ * request, or {@code fetch_completed_at} when there is no next page. Kafka Connect commits the
+ * offset of the last record in each successful batch, so a restarted task continues with the next
+ * page, or knows that the fetch finished and when the next one is due. A fetch that returns no
+ * records stores nothing, so after a restart the task fetches again.
  */
 public class RestSourceTask extends SourceTask {
 
@@ -61,8 +61,8 @@ public class RestSourceTask extends SourceTask {
 
     /**
      * How long poll() pauses before returning no records or reporting a retriable failure, so
-     * callers do not call it in a tight loop. Kafka Connect calls poll() again at once after a
-     * retriable failure; SingleStore restarts the task after a failed batch anyway.
+     * callers do not call it in a tight loop. Kafka Connect calls poll() again immediately after a
+     * retriable failure.
      */
     private static final long DEFAULT_PAUSE_MS = 1_000;
 
@@ -245,7 +245,7 @@ public class RestSourceTask extends SourceTask {
         stopped.await(ms, TimeUnit.MILLISECONDS);
     }
 
-    /** Sets up the task from the offset SingleStore stored for this endpoint. */
+    /** Sets up the task from the stored offset for this endpoint. */
     private void restore(SourceOffset offset) {
         String url = config.urlTemplate();
         if (offset == null) {

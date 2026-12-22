@@ -25,10 +25,8 @@ import java.util.TreeMap;
 /**
  * Configuration for the REST source connector.
  *
- * <p>Values come from the {@code CONFIG} and {@code CREDENTIALS} clauses of
- * {@code CREATE PIPELINE ... LOAD DATA CONNECTOR}, or from a Kafka Connect connector config.
- * Settings are checked together when the connector starts, so a bad combination fails
- * {@code CREATE PIPELINE} with a message naming the setting.
+ * <p>Settings are validated together when the connector starts, so a bad combination fails fast
+ * with a message naming the setting.
  */
 public class RestSourceConnectorConfig extends AbstractConfig {
 
@@ -180,7 +178,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
                     "How the time window placeholders are written: iso (2026-01-01T00:00:00Z), "
                             + "epoch_seconds, epoch_millis, or a pattern such as yyyy-MM-dd (UTC).")
             .define(TOPIC, Type.STRING, "rest-api", new ConfigDef.NonEmptyString(), Importance.LOW,
-                    "Topic name set on every record. SingleStore only uses it as a label.");
+                    "Topic name set on every emitted SourceRecord.");
 
     // Request
     private final String urlTemplate;

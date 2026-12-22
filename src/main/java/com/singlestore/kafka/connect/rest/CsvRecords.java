@@ -1,12 +1,15 @@
 package com.singlestore.kafka.connect.rest;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.MappingIterator;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.dataformat.csv.CsvMapper;
+import com.fasterxml.jackson.dataformat.csv.CsvParser;
+import com.fasterxml.jackson.dataformat.csv.CsvSchema;
 import org.apache.kafka.connect.errors.ConnectException;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -19,8 +22,7 @@ import java.util.List;
  */
 final class CsvRecords {
 
-    private final char delimiter;
-    private final char quote;
+    private final ObjectReader reader;
     private final boolean printableOnly;
 
     /**
@@ -28,8 +30,18 @@ final class CsvRecords {
      *                      before parsing (the Pigment workaround from the Airflow operator)
      */
     CsvRecords(char delimiter, char quote, boolean printableOnly) {
-        this.delimiter = delimiter;
-        this.quote = quote;
+        CsvSchema schema = CsvSchema.emptySchema()
+                .withHeader()
+                .withColumnSeparator(delimiter)
+                .withQuoteChar(quote)
+                .withoutEscapeChar();
+        this.reader = CsvMapper.builder()
+                .enable(CsvParser.Feature.SKIP_EMPTY_LINES)
+                .enable(CsvParser.Feature.INSERT_NULLS_FOR_MISSING_COLUMNS)
+                .disable(CsvParser.Feature.ALLOW_TRAILING_COMMA)
+                .build()
+                .readerFor(JsonNode.class)
+                .with(schema);
         this.printableOnly = printableOnly;
     }
 
@@ -41,83 +53,15 @@ final class CsvRecords {
         if (printableOnly) {
             text = printable(text);
         }
+        if (text.isBlank()) {
+            return List.of();
+        }
 
-        List<List<String>> rows = rows(text);
-        List<JsonNode> records = new ArrayList<>();
-        if (rows.isEmpty()) {
-            return records;
+        try (MappingIterator<JsonNode> rows = reader.readValues(text)) {
+            return rows.readAll();
+        } catch (IOException e) {
+            throw new ConnectException("Failed to parse CSV response: " + e.getMessage(), e);
         }
-        List<String> header = rows.get(0);
-        for (int r = 1; r < rows.size(); r++) {
-            List<String> values = rows.get(r);
-            if (values.size() > header.size()) {
-                throw new ConnectException("CSV row " + (r + 1) + " has " + values.size()
-                        + " values but the header has " + header.size() + " columns");
-            }
-            ObjectNode record = JsonNodeFactory.instance.objectNode();
-            for (int c = 0; c < header.size(); c++) {
-                if (c < values.size()) {
-                    record.put(header.get(c), values.get(c));
-                } else {
-                    record.putNull(header.get(c));
-                }
-            }
-            records.add(record);
-        }
-        return records;
-    }
-
-    /** Splits the text into rows of values, skipping blank lines. */
-    private List<List<String>> rows(String text) {
-        List<List<String>> rows = new ArrayList<>();
-        List<String> row = new ArrayList<>();
-        StringBuilder value = new StringBuilder();
-        boolean inQuotes = false;
-        boolean rowHasContent = false;
-
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (inQuotes) {
-                if (c == quote) {
-                    if (i + 1 < text.length() && text.charAt(i + 1) == quote) {
-                        value.append(quote);
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
-                } else {
-                    value.append(c);
-                }
-            } else if (c == quote && value.length() == 0) {
-                inQuotes = true;
-                rowHasContent = true;
-            } else if (c == delimiter) {
-                row.add(value.toString());
-                value.setLength(0);
-                rowHasContent = true;
-            } else if (c == '\n' || c == '\r') {
-                if (c == '\r' && i + 1 < text.length() && text.charAt(i + 1) == '\n') {
-                    i++;
-                }
-                if (rowHasContent || value.length() > 0) {
-                    row.add(value.toString());
-                    rows.add(row);
-                }
-                row = new ArrayList<>();
-                value.setLength(0);
-                rowHasContent = false;
-            } else {
-                value.append(c);
-            }
-        }
-        if (inQuotes) {
-            throw new ConnectException("CSV response ends inside a quoted value");
-        }
-        if (rowHasContent || value.length() > 0) {
-            row.add(value.toString());
-            rows.add(row);
-        }
-        return rows;
     }
 
     /** Keeps printable ASCII and whitespace, like Python's string.printable. */

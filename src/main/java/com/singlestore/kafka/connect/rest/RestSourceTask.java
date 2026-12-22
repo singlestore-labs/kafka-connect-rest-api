@@ -280,13 +280,14 @@ public class RestSourceTask extends SourceTask {
      * START PIPELINE ... FOREGROUND run early.
      */
     private List<SourceRecord> readPages() throws InterruptedException {
+        long deadline = clock.millis() + config.pollTimeoutMs();
         while (true) {
             List<SourceRecord> records = fetch.nextPage();
             if (fetch.isDone()) {
                 finishFetch(clock.millis());
                 return records;
             }
-            if (!records.isEmpty() || isStopped()) {
+            if (!records.isEmpty() || isStopped() || clock.millis() >= deadline) {
                 return records;
             }
         }

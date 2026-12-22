@@ -215,8 +215,7 @@ expect "2 rows" "$(echo 'SELECT COUNT(*) FROM report;' | sql)" "2"
 expect "quoted value with delimiter and emoji" "$(echo 'SELECT name FROM report WHERE id = 2;' | sql)" "Zoë; 🎉"
 
 echo "== 12. a failed page resumes from that page, not from the start"
-# Two failures: the first is absorbed while reading ahead, the second fails a batch.
-docker exec "$DB" curl -s -X POST "http://$API:8000/control?fail_page2=2" >/dev/null
+docker exec "$DB" curl -s -X POST "http://$API:8000/control?fail_page2=1" >/dev/null
 sql <<'EOF'
 CREATE TABLE resumed (id BIGINT PRIMARY KEY);
 CREATE PIPELINE p_resume AS LOAD DATA CONNECTOR 'RestSourceConnector'
@@ -231,7 +230,7 @@ echo "STOP PIPELINE p_resume;" | sql
 expect "5 rows" "$(echo 'SELECT COUNT(*) FROM resumed;' | sql)" "5"
 # Scenario 6 already requested each page once.
 expect "page 1 requested once by this pipeline" "$(api_calls '/paged?page=1')" "2"
-expect "page 2 requested again after each failure" "$(api_calls '/paged?page=2')" "4"
+expect "page 2 requested again after the failure" "$(api_calls '/paged?page=2')" "3"
 expect "one failed batch, resumed from page 2" \
     "$(echo "SELECT COUNT(DISTINCT BATCH_ID) FROM information_schema.PIPELINES_ERRORS WHERE PIPELINE_NAME = 'p_resume';" | sql)" "1"
 

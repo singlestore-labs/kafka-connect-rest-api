@@ -10,11 +10,12 @@ import org.apache.kafka.common.config.ConfigDef.Type;
 import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.common.config.types.Password;
 
-import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -24,10 +25,8 @@ import java.util.TreeMap;
 /**
  * Configuration for the REST source connector.
  *
- * <p>Values come from the {@code CONFIG} and {@code CREDENTIALS} clauses of
- * {@code CREATE PIPELINE ... LOAD DATA CONNECTOR}, or from a Kafka Connect connector config.
- * Settings are checked together when the connector starts, so a bad combination fails
- * {@code CREATE PIPELINE} with a message naming the setting.
+ * <p>Settings are validated together when the connector starts, so a bad combination fails fast
+ * with a message naming the setting.
  */
 public class RestSourceConnectorConfig extends AbstractConfig {
 
@@ -86,7 +85,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
     public enum FetchMode {
         /** Read the data once, then stay idle. */
         ONCE,
-        /** Read all of the data again every {@code rest.repeat.interval.ms}. */
+        /** Read all of the data again every {@link RestSourceConnectorConfig#REPEAT_INTERVAL_MS}. */
         REPEAT
     }
 
@@ -96,7 +95,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
     private static final Set<String> RESTRICTED_HEADERS =
             Set.of("connection", "content-length", "expect", "host", "upgrade");
 
-    /** Time used to fill placeholders when checking rest.url and rest.body. */
+    /** Time used to fill placeholders when checking {@link #URL} and {@link #BODY}. */
     private static final Instant SAMPLE_TIME = Instant.parse("2026-01-01T00:00:00Z");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -107,7 +106,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
                     Importance.HIGH,
                     "Full http(s) URL of the endpoint, including any query string. May contain the "
                             + TimeWindow.START + " and " + TimeWindow.END + " placeholders.")
-            .define(METHOD, Type.STRING, "GET", ConfigDef.CaseInsensitiveValidString.in("GET", "POST"),
+            .define(METHOD, Type.STRING, "GET", enumValues(Method.class),
                     Importance.MEDIUM, "HTTP method: GET or POST.")
             .define(BODY, Type.STRING, "", Importance.MEDIUM,
                     "JSON request body, sent with rest.method=POST. May contain the time window placeholders.")
@@ -116,9 +115,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
             .define(REQUEST_TIMEOUT_MS, Type.INT, 90_000, ConfigDef.Range.atLeast(1), Importance.LOW,
                     "Maximum time for one request, from sending it until the whole response body is read.")
             // Authentication
-            .define(AUTH_TYPE, Type.STRING, "none",
-                    ConfigDef.CaseInsensitiveValidString.in("none", "bearer", "ssws", "raw_header", "basic",
-                            "query_param"),
+            .define(AUTH_TYPE, Type.STRING, "none", enumValues(AuthType.class),
                     Importance.HIGH,
                     "none, bearer (Authorization: Bearer <token>), ssws (Authorization: SSWS <token>), "
                             + "raw_header (<rest.auth.header.name>: <token>), basic (username and password), "
@@ -134,7 +131,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
             .define(AUTH_QUERY_PARAM, Type.STRING, "", Importance.MEDIUM,
                     "Query parameter name for query_param, for example api_key.")
             // Response
-            .define(RESPONSE_FORMAT, Type.STRING, "json", ConfigDef.CaseInsensitiveValidString.in("json", "csv"),
+            .define(RESPONSE_FORMAT, Type.STRING, "json", enumValues(ResponseFormat.class),
                     Importance.MEDIUM, "Response body format: json or csv.")
             .define(RECORDS_PATH, Type.STRING, "", RestSourceConnectorConfig::validatePath, Importance.HIGH,
                     "Dotted path to the records in a JSON response, for example 'data' or 'result.items'. "
@@ -146,9 +143,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
             .define(CSV_FILTER_PRINTABLE, Type.BOOLEAN, false, Importance.LOW,
                     "Drop every character that is not printable ASCII or whitespace before parsing CSV.")
             // Pagination
-            .define(PAGINATION_TYPE, Type.STRING, "none",
-                    ConfigDef.CaseInsensitiveValidString.in("none", "link_header", "next_url", "cursor", "page",
-                            "offset"),
+            .define(PAGINATION_TYPE, Type.STRING, "none", enumValues(PaginationType.class),
                     Importance.HIGH, "How to request the next page: none, link_header, next_url, cursor, "
                             + "page or offset.")
             .define(PAGINATION_NEXT_URL_PATH, Type.STRING, "", RestSourceConnectorConfig::validatePath,
@@ -158,7 +153,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
             .define(PAGINATION_PARAM, Type.STRING, "", Importance.MEDIUM,
                     "cursor, page, offset: name of the query parameter or body field that carries the "
                             + "cursor, page number or offset. Defaults to 'page' and 'offset'.")
-            .define(PAGINATION_TARGET, Type.STRING, "params", ConfigDef.CaseInsensitiveValidString.in("params", "body"),
+            .define(PAGINATION_TARGET, Type.STRING, "params", enumValues(PaginationTarget.class),
                     Importance.MEDIUM, "cursor, page, offset: put the value in the query string (params) "
                             + "or the JSON body (body).")
             .define(PAGINATION_PAGE_SIZE, Type.INT, null, RestSourceConnectorConfig::validatePageSize,
@@ -168,7 +163,7 @@ public class RestSourceConnectorConfig extends AbstractConfig {
                     Importance.MEDIUM, "next_url, cursor, page, offset: dotted path to a boolean in the "
                             + "response; pagination stops when it is false or missing.")
             // Schedule
-            .define(FETCH_MODE, Type.STRING, "once", ConfigDef.CaseInsensitiveValidString.in("once", "repeat"),
+            .define(FETCH_MODE, Type.STRING, "once", enumValues(FetchMode.class),
                     Importance.HIGH,
                     "'once' reads the data one time and then stays idle. "
                             + "'repeat' reads all of the data again every rest.repeat.interval.ms.")
@@ -183,16 +178,94 @@ public class RestSourceConnectorConfig extends AbstractConfig {
                     "How the time window placeholders are written: iso (2026-01-01T00:00:00Z), "
                             + "epoch_seconds, epoch_millis, or a pattern such as yyyy-MM-dd (UTC).")
             .define(TOPIC, Type.STRING, "rest-api", new ConfigDef.NonEmptyString(), Importance.LOW,
-                    "Topic name set on every record. SingleStore only uses it as a label.");
+                    "Topic name set on every emitted SourceRecord.");
 
+    // Request
+    private final String urlTemplate;
+    private final Method method;
+    private final String bodyTemplate;
+    private final Map<String, String> headers;
+    private final Duration connectTimeout;
+    private final Duration requestTimeout;
+
+    // Authentication
+    private final AuthType authType;
+    private final String authToken;
+    private final String authUsername;
+    private final String authPassword;
+    private final String authHeaderName;
+    private final String authQueryParam;
+
+    // Response
+    private final ResponseFormat responseFormat;
+    private final JsonPath recordsPath;
+    private final char csvDelimiter;
+    private final char csvQuote;
+    private final boolean csvFilterPrintable;
+
+    // Pagination
+    private final PaginationType paginationType;
+    private final JsonPath paginationNextUrlPath;
+    private final JsonPath paginationCursorPath;
+    private final String paginationParam;
+    private final PaginationTarget paginationTarget;
+    private final Integer paginationPageSize;
+    private final JsonPath paginationHasMorePath;
+
+    // Schedule
+    private final FetchMode fetchMode;
+    private final long repeatIntervalMs;
     private final TimeWindow timeWindow;
+    private final boolean usesTimeWindow;
+    private final String topic;
 
     public RestSourceConnectorConfig(Map<String, String> props) {
         super(CONFIG_DEF, props);
+
+        // Request
+        this.urlTemplate = getString(URL);
+        this.method = Method.valueOf(upper(METHOD));
+        String body = getString(BODY);
+        this.bodyTemplate = body.isEmpty() ? null : body;
+        this.headers = parseHeaders();
+        this.connectTimeout = Duration.ofMillis(getInt(CONNECT_TIMEOUT_MS));
+        this.requestTimeout = Duration.ofMillis(getInt(REQUEST_TIMEOUT_MS));
+
+        // Authentication
+        this.authType = AuthType.valueOf(upper(AUTH_TYPE));
+        this.authToken = secret(AUTH_TOKEN);
+        this.authUsername = secret(AUTH_USERNAME);
+        this.authPassword = secret(AUTH_PASSWORD);
+        this.authHeaderName = getString(AUTH_HEADER_NAME);
+        this.authQueryParam = getString(AUTH_QUERY_PARAM);
+
+        // Response
+        this.responseFormat = ResponseFormat.valueOf(upper(RESPONSE_FORMAT));
+        this.recordsPath = new JsonPath(getString(RECORDS_PATH));
+        this.csvDelimiter = parseCsvDelimiter(getString(CSV_DELIMITER), responseFormat);
+        this.csvQuote = parseCsvQuote(getString(CSV_QUOTE), responseFormat);
+        this.csvFilterPrintable = getBoolean(CSV_FILTER_PRINTABLE);
+
+        // Pagination
+        this.paginationType = PaginationType.valueOf(upper(PAGINATION_TYPE));
+        this.paginationNextUrlPath = parseOptionalPath(getString(PAGINATION_NEXT_URL_PATH));
+        this.paginationCursorPath = parseOptionalPath(getString(PAGINATION_CURSOR_PATH));
+        this.paginationParam = parsePaginationParam(getString(PAGINATION_PARAM), paginationType);
+        this.paginationTarget = PaginationTarget.valueOf(upper(PAGINATION_TARGET));
+        this.paginationPageSize = getInt(PAGINATION_PAGE_SIZE);
+        this.paginationHasMorePath = parseOptionalPath(getString(PAGINATION_HAS_MORE_PATH));
+
+        // Schedule
+        this.fetchMode = FetchMode.valueOf(upper(FETCH_MODE));
+        this.repeatIntervalMs = getLong(REPEAT_INTERVAL_MS);
         this.timeWindow = createTimeWindow();
-        validateRequest();
+        this.usesTimeWindow = TimeWindow.usesWindow(urlTemplate)
+                || (bodyTemplate != null && TimeWindow.usesWindow(bodyTemplate));
+        this.topic = getString(TOPIC);
+
+        JsonNode sampleBody = validateRequest();
         validateAuth();
-        validatePagination();
+        validatePagination(sampleBody);
         validateCsv();
     }
 
@@ -202,263 +275,298 @@ public class RestSourceConnectorConfig extends AbstractConfig {
 
     // Request
 
-    /** rest.url as configured, possibly with placeholders. */
+    /** {@link #URL} as configured, possibly with placeholders. */
     public String urlTemplate() {
-        return getString(URL);
+        return urlTemplate;
     }
 
     public Method method() {
-        return Method.valueOf(upper(METHOD));
+        return method;
     }
 
-    /** rest.body as configured, possibly with placeholders, or null when empty. */
+    /** {@link #BODY} as configured, possibly with placeholders, or null when empty. */
     public String bodyTemplate() {
-        String body = getString(BODY);
-        return body.isEmpty() ? null : body;
+        return bodyTemplate;
     }
 
-    /** Static request headers from the rest.header.* settings. */
+    /** Static request headers from the {@link #HEADER_PREFIX} settings. */
     public Map<String, String> headers() {
-        Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        originalsWithPrefix(HEADER_PREFIX).forEach((name, value) -> headers.put(name, String.valueOf(value).trim()));
-        return new LinkedHashMap<>(headers);
+        return headers;
     }
 
     public Duration connectTimeout() {
-        return Duration.ofMillis(getInt(CONNECT_TIMEOUT_MS));
+        return connectTimeout;
     }
 
     public Duration requestTimeout() {
-        return Duration.ofMillis(getInt(REQUEST_TIMEOUT_MS));
+        return requestTimeout;
     }
 
     // Authentication
 
     public AuthType authType() {
-        return AuthType.valueOf(upper(AUTH_TYPE));
+        return authType;
     }
 
     public String authToken() {
-        return secret(AUTH_TOKEN);
+        return authToken;
     }
 
     public String authUsername() {
-        return secret(AUTH_USERNAME);
+        return authUsername;
     }
 
     public String authPassword() {
-        return secret(AUTH_PASSWORD);
+        return authPassword;
     }
 
     public String authHeaderName() {
-        return getString(AUTH_HEADER_NAME);
+        return authHeaderName;
     }
 
     public String authQueryParam() {
-        return getString(AUTH_QUERY_PARAM);
+        return authQueryParam;
     }
 
     // Response
 
     public ResponseFormat responseFormat() {
-        return ResponseFormat.valueOf(upper(RESPONSE_FORMAT));
+        return responseFormat;
     }
 
-    public String recordsPath() {
-        return getString(RECORDS_PATH);
+    public JsonPath recordsPath() {
+        return recordsPath;
     }
 
     public char csvDelimiter() {
-        String delimiter = getString(CSV_DELIMITER);
-        return delimiter.equalsIgnoreCase("tab") ? '\t' : delimiter.charAt(0);
+        return csvDelimiter;
     }
 
     public char csvQuote() {
-        return getString(CSV_QUOTE).charAt(0);
+        return csvQuote;
     }
 
     public boolean csvFilterPrintable() {
-        return getBoolean(CSV_FILTER_PRINTABLE);
+        return csvFilterPrintable;
     }
 
     // Pagination
 
     public PaginationType paginationType() {
-        return PaginationType.valueOf(upper(PAGINATION_TYPE));
+        return paginationType;
     }
 
-    public String paginationNextUrlPath() {
-        return getString(PAGINATION_NEXT_URL_PATH);
+    public JsonPath paginationNextUrlPath() {
+        return paginationNextUrlPath;
     }
 
-    public String paginationCursorPath() {
-        return getString(PAGINATION_CURSOR_PATH);
+    public JsonPath paginationCursorPath() {
+        return paginationCursorPath;
     }
 
     /** The pagination parameter, with the defaults 'page' and 'offset' filled in. */
     public String paginationParam() {
-        String param = getString(PAGINATION_PARAM);
-        if (!param.isEmpty()) {
-            return param;
-        }
-        switch (paginationType()) {
-            case PAGE:
-                return "page";
-            case OFFSET:
-                return "offset";
-            default:
-                return "";
-        }
+        return paginationParam;
     }
 
     public PaginationTarget paginationTarget() {
-        return PaginationTarget.valueOf(upper(PAGINATION_TARGET));
+        return paginationTarget;
     }
 
     /** Records per page, or null when not set. */
     public Integer paginationPageSize() {
-        return getInt(PAGINATION_PAGE_SIZE);
+        return paginationPageSize;
     }
 
-    public String paginationHasMorePath() {
-        return getString(PAGINATION_HAS_MORE_PATH);
+    public JsonPath paginationHasMorePath() {
+        return paginationHasMorePath;
     }
 
     // Schedule
 
     public FetchMode fetchMode() {
-        return FetchMode.valueOf(upper(FETCH_MODE));
+        return fetchMode;
     }
 
     public long repeatIntervalMs() {
-        return getLong(REPEAT_INTERVAL_MS);
+        return repeatIntervalMs;
     }
 
     public TimeWindow timeWindow() {
         return timeWindow;
     }
 
-    /** True when rest.url or rest.body uses a time window placeholder. */
+    /** True when {@link #URL} or {@link #BODY} uses a time window placeholder. */
     public boolean usesTimeWindow() {
-        return TimeWindow.usesWindow(urlTemplate()) || TimeWindow.usesWindow(getString(BODY));
+        return usesTimeWindow;
     }
 
     public String topic() {
-        return getString(TOPIC);
+        return topic;
+    }
+
+    // Parsing helpers
+
+    private Map<String, String> parseHeaders() {
+        Map<String, String> parsed = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        originalsWithPrefix(HEADER_PREFIX).forEach((name, value) -> parsed.put(name, String.valueOf(value).trim()));
+        return Collections.unmodifiableMap(new LinkedHashMap<>(parsed));
+    }
+
+    private static char parseCsvDelimiter(String raw, ResponseFormat format) {
+        if (raw != null) {
+            if (raw.equalsIgnoreCase("tab")) {
+                return '\t';
+            }
+            if (raw.length() == 1) {
+                return raw.charAt(0);
+            }
+        }
+        if (format == ResponseFormat.CSV) {
+            throw new ConfigException(CSV_DELIMITER, raw, "Must be one character or 'tab'");
+        }
+        return ',';
+    }
+
+    private static char parseCsvQuote(String raw, ResponseFormat format) {
+        if (raw != null && raw.length() == 1) {
+            return raw.charAt(0);
+        }
+        if (format == ResponseFormat.CSV) {
+            throw new ConfigException(CSV_QUOTE, raw, "Must be one character");
+        }
+        return '"';
+    }
+
+    private static JsonPath parseOptionalPath(String path) {
+        return path.isEmpty() ? null : new JsonPath(path);
+    }
+
+    private static String parsePaginationParam(String param, PaginationType type) {
+        if (!param.isEmpty()) {
+            return param;
+        }
+        return switch (type) {
+            case PAGE -> "page";
+            case OFFSET -> "offset";
+            default -> "";
+        };
     }
 
     // Validation of settings that depend on each other
 
     private TimeWindow createTimeWindow() {
+        String format = getString(WINDOW_FORMAT);
+        String initialStart = getString(WINDOW_START_INITIAL);
         try {
-            new TimeWindow(getString(WINDOW_FORMAT), "");
+            new TimeWindow(format, "");
         } catch (IllegalArgumentException e) {
-            throw new ConfigException(WINDOW_FORMAT, getString(WINDOW_FORMAT), e.getMessage());
+            throw new ConfigException(WINDOW_FORMAT, format, e.getMessage());
         }
         try {
-            TimeWindow window = new TimeWindow(getString(WINDOW_FORMAT), getString(WINDOW_START_INITIAL));
-            boolean usesStart = urlTemplate().contains(TimeWindow.START) || getString(BODY).contains(TimeWindow.START);
-            if (usesStart && getString(WINDOW_START_INITIAL).isEmpty()) {
+            TimeWindow window = new TimeWindow(format, initialStart);
+            boolean usesStart = urlTemplate.contains(TimeWindow.START)
+                    || (bodyTemplate != null && bodyTemplate.contains(TimeWindow.START));
+            if (usesStart && initialStart.isEmpty()) {
                 throw new IllegalArgumentException(
-                        "Required because rest.url or rest.body uses " + TimeWindow.START);
+                        "Required because " + URL + " or " + BODY + " uses " + TimeWindow.START);
             }
             return window;
         } catch (IllegalArgumentException e) {
-            throw new ConfigException(WINDOW_START_INITIAL, getString(WINDOW_START_INITIAL), e.getMessage());
+            throw new ConfigException(WINDOW_START_INITIAL, initialStart, e.getMessage());
         }
     }
 
-    private void validateRequest() {
-        String body = getString(BODY);
-        if (!body.isEmpty()) {
-            if (method() != Method.POST) {
-                throw new ConfigException(BODY, body, "A request body needs rest.method=POST");
+    private JsonNode validateRequest() {
+        JsonNode sampleBody = null;
+        if (bodyTemplate != null) {
+            if (method != Method.POST) {
+                throw new ConfigException(BODY, bodyTemplate, "A request body needs " + METHOD + "=POST");
             }
-            String sample = timeWindow.fillBody(body, SAMPLE_TIME, SAMPLE_TIME);
+            String sample = timeWindow.fillBody(bodyTemplate, SAMPLE_TIME, SAMPLE_TIME);
             try {
-                MAPPER.readTree(sample);
+                sampleBody = MAPPER.readTree(sample);
             } catch (JsonProcessingException e) {
-                throw new ConfigException(BODY, body, "Not valid JSON (placeholders filled in: " + sample + "): "
+                throw new ConfigException(BODY, bodyTemplate, "Not valid JSON (placeholders filled in: " + sample + "): "
                         + e.getOriginalMessage());
             }
         }
-        headers().forEach((name, value) -> validateHeader(HEADER_PREFIX + name, name, value));
+        headers.forEach((name, value) -> validateHeader(HEADER_PREFIX + name, name, value));
+        return sampleBody;
     }
 
     private void validateAuth() {
-        AuthType type = authType();
-        if (type == AuthType.NONE) {
+        if (authType == AuthType.NONE) {
             return;
         }
-        if (type == AuthType.BASIC) {
-            if (authUsername().isEmpty()) {
-                throw new ConfigException(AUTH_USERNAME, "[hidden]", "Required for rest.auth.type=basic");
+        if (authType == AuthType.BASIC) {
+            if (authUsername.isEmpty()) {
+                throw new ConfigException(AUTH_USERNAME, "[hidden]", "Required for " + AUTH_TYPE + "=basic");
             }
-        } else if (authToken().isEmpty()) {
-            throw new ConfigException(AUTH_TOKEN, "[hidden]", "Required for rest.auth.type=" + type.name().toLowerCase(Locale.ROOT));
+        } else if (authToken.isEmpty()) {
+            throw new ConfigException(AUTH_TOKEN, "[hidden]",
+                    "Required for " + AUTH_TYPE + "=" + authType.name().toLowerCase(Locale.ROOT));
         }
 
         String authHeader = null;
-        if (type == AuthType.RAW_HEADER) {
-            authHeader = authHeaderName();
+        if (authType == AuthType.RAW_HEADER) {
+            authHeader = authHeaderName;
             validateHeaderName(AUTH_HEADER_NAME, authHeader);
-        } else if (type != AuthType.QUERY_PARAM) {
+        } else if (authType != AuthType.QUERY_PARAM) {
             authHeader = "Authorization";
         }
         RequestAuth.from(this).headers().forEach((name, value) ->
-                validateHeader(type == AuthType.BASIC ? AUTH_USERNAME : AUTH_TOKEN, name, value));
+                validateHeader(authType == AuthType.BASIC ? AUTH_USERNAME : AUTH_TOKEN, name, value));
         if (authHeader != null) {
-            for (String name : headers().keySet()) {
+            for (String name : headers.keySet()) {
                 if (name.equalsIgnoreCase(authHeader)) {
                     throw new ConfigException(HEADER_PREFIX + name, "[hidden]",
-                            "Conflicts with the " + authHeader + " header set by rest.auth.type");
+                            "Conflicts with the " + authHeader + " header set by " + AUTH_TYPE);
                 }
             }
         }
 
-        if (type == AuthType.QUERY_PARAM) {
-            String param = authQueryParam();
-            if (param.isEmpty()) {
-                throw new ConfigException(AUTH_QUERY_PARAM, param, "Required for rest.auth.type=query_param");
+        if (authType == AuthType.QUERY_PARAM) {
+            if (authQueryParam.isEmpty()) {
+                throw new ConfigException(AUTH_QUERY_PARAM, authQueryParam, "Required for " + AUTH_TYPE + "=query_param");
             }
-            if (Urls.getQueryParam(sampleUrl(), param) != null) {
-                throw new ConfigException(URL, urlTemplate(), "Remove '" + param
-                        + "' from rest.url; rest.auth.type=query_param adds it from rest.auth.token");
+            if (Urls.getQueryParam(sampleUrl(), authQueryParam) != null) {
+                throw new ConfigException(URL, urlTemplate, "Remove '" + authQueryParam
+                        + "' from " + URL + "; " + AUTH_TYPE + "=query_param adds it from " + AUTH_TOKEN);
             }
         }
     }
 
-    private void validatePagination() {
-        PaginationType type = paginationType();
-        boolean hasMore = !paginationHasMorePath().isEmpty();
-        if (hasMore && (type == PaginationType.NONE || type == PaginationType.LINK_HEADER)) {
-            throw new ConfigException(PAGINATION_HAS_MORE_PATH, paginationHasMorePath(),
+    private void validatePagination(JsonNode sampleBody) {
+        boolean hasMore = paginationHasMorePath != null;
+        if (hasMore && (paginationType == PaginationType.NONE || paginationType == PaginationType.LINK_HEADER)) {
+            throw new ConfigException(PAGINATION_HAS_MORE_PATH, paginationHasMorePath,
                     "Only used with next_url, cursor, page and offset pagination");
         }
 
-        switch (type) {
+        switch (paginationType) {
             case NEXT_URL:
-                require(PAGINATION_NEXT_URL_PATH, "next_url");
+                require(PAGINATION_NEXT_URL_PATH, paginationNextUrlPath, "next_url");
                 break;
             case CURSOR:
-                require(PAGINATION_CURSOR_PATH, "cursor");
-                require(PAGINATION_PARAM, "cursor");
-                validateTarget();
+                require(PAGINATION_CURSOR_PATH, paginationCursorPath, "cursor");
+                require(PAGINATION_PARAM, paginationParam, "cursor");
+                validateTarget(sampleBody);
                 break;
             case PAGE:
-                if (paginationPageSize() == null && !hasMore) {
+                if (paginationPageSize == null && !hasMore) {
                     throw new ConfigException(PAGINATION_PAGE_SIZE, null,
-                            "page pagination needs rest.pagination.page.size or rest.pagination.has.more.path");
+                            "page pagination needs " + PAGINATION_PAGE_SIZE + " or " + PAGINATION_HAS_MORE_PATH);
                 }
-                validateTarget();
-                requireStartValue();
+                validateTarget(sampleBody);
+                requireStartValue(sampleBody);
                 break;
             case OFFSET:
-                if (paginationPageSize() == null) {
+                if (paginationPageSize == null) {
                     throw new ConfigException(PAGINATION_PAGE_SIZE, null, "Required for offset pagination");
                 }
-                validateTarget();
-                requireStartValue();
+                validateTarget(sampleBody);
+                requireStartValue(sampleBody);
                 break;
             default:
                 break;
@@ -466,84 +574,63 @@ public class RestSourceConnectorConfig extends AbstractConfig {
     }
 
     /** Body targets need a POST with a JSON object body. */
-    private void validateTarget() {
-        if (paginationTarget() != PaginationTarget.BODY) {
+    private void validateTarget(JsonNode sampleBody) {
+        if (paginationTarget != PaginationTarget.BODY) {
             return;
         }
-        if (method() != Method.POST) {
-            throw new ConfigException(PAGINATION_TARGET, "body", "Needs rest.method=POST");
+        if (method != Method.POST) {
+            throw new ConfigException(PAGINATION_TARGET, "body", "Needs " + METHOD + "=POST");
         }
-        JsonNode body = sampleBody();
-        if (body != null && !body.isObject()) {
-            throw new ConfigException(BODY, getString(BODY), "Must be a JSON object when rest.pagination.target=body");
+        if (sampleBody != null && !sampleBody.isObject()) {
+            throw new ConfigException(BODY, bodyTemplate, "Must be a JSON object when " + PAGINATION_TARGET + "=body");
         }
     }
 
     /** Page and offset pagination count up from the value in the first request, so it must be there. */
-    private void requireStartValue() {
-        String param = paginationParam();
-        if (paginationTarget() == PaginationTarget.PARAMS) {
-            String value = Urls.getQueryParam(sampleUrl(), param);
+    private void requireStartValue(JsonNode sampleBody) {
+        if (paginationTarget == PaginationTarget.PARAMS) {
+            String value = Urls.getQueryParam(sampleUrl(), paginationParam);
             if (value == null || !value.matches("-?\\d+")) {
-                throw new ConfigException(URL, urlTemplate(), "Add the first " + paginationType().name().toLowerCase(Locale.ROOT)
-                        + " to the query string, for example " + param + "=" + (paginationType() == PaginationType.PAGE ? 1 : 0));
+                throw new ConfigException(URL, urlTemplate, "Add the first "
+                        + paginationType.name().toLowerCase(Locale.ROOT)
+                        + " to the query string, for example " + paginationParam + "="
+                        + (paginationType == PaginationType.PAGE ? 1 : 0));
             }
         } else {
-            JsonNode body = sampleBody();
-            if (body == null || !body.path(param).canConvertToLong()) {
-                throw new ConfigException(BODY, getString(BODY), "Add the first "
-                        + paginationType().name().toLowerCase(Locale.ROOT) + " as the number field '" + param + "'");
+            if (sampleBody == null || !sampleBody.path(paginationParam).canConvertToLong()) {
+                throw new ConfigException(BODY, bodyTemplate == null ? "" : bodyTemplate, "Add the first "
+                        + paginationType.name().toLowerCase(Locale.ROOT)
+                        + " as the number field '" + paginationParam + "'");
             }
         }
     }
 
     private void validateCsv() {
-        if (responseFormat() != ResponseFormat.CSV) {
+        if (responseFormat != ResponseFormat.CSV) {
             return;
         }
-        String delimiter = getString(CSV_DELIMITER);
-        if (delimiter.length() != 1 && !delimiter.equalsIgnoreCase("tab")) {
-            throw new ConfigException(CSV_DELIMITER, delimiter, "Must be one character or 'tab'");
+        if (csvQuote == csvDelimiter) {
+            throw new ConfigException(CSV_QUOTE, String.valueOf(csvQuote), "Must differ from " + CSV_DELIMITER);
         }
-        String quote = getString(CSV_QUOTE);
-        if (quote.length() != 1) {
-            throw new ConfigException(CSV_QUOTE, quote, "Must be one character");
+        if (!recordsPath.isRoot()) {
+            throw new ConfigException(RECORDS_PATH, recordsPath, "Not used with " + RESPONSE_FORMAT + "=csv");
         }
-        if (csvQuote() == csvDelimiter()) {
-            throw new ConfigException(CSV_QUOTE, quote, "Must differ from rest.csv.delimiter");
-        }
-        if (!recordsPath().isEmpty()) {
-            throw new ConfigException(RECORDS_PATH, recordsPath(), "Not used with rest.response.format=csv");
-        }
-        PaginationType type = paginationType();
-        if (type == PaginationType.NEXT_URL || type == PaginationType.CURSOR || !paginationHasMorePath().isEmpty()) {
+        if (paginationType == PaginationType.NEXT_URL || paginationType == PaginationType.CURSOR
+                || paginationHasMorePath != null) {
             throw new ConfigException(RESPONSE_FORMAT, "csv",
                     "CSV responses work with none, link_header, page or offset pagination, without "
-                            + "rest.pagination.has.more.path");
+                            + PAGINATION_HAS_MORE_PATH);
         }
     }
 
-    private void require(String key, String paginationType) {
-        if (getString(key).isEmpty()) {
+    private static void require(String key, Object value, String paginationType) {
+        if (value == null || (value instanceof String s && s.isEmpty())) {
             throw new ConfigException(key, "", "Required for " + paginationType + " pagination");
         }
     }
 
     private URI sampleUrl() {
-        return URI.create(timeWindow.fillUrl(urlTemplate(), SAMPLE_TIME, SAMPLE_TIME));
-    }
-
-    /** rest.body with sample placeholder values, or null when there is no body. */
-    private JsonNode sampleBody() {
-        String body = getString(BODY);
-        if (body.isEmpty()) {
-            return null;
-        }
-        try {
-            return MAPPER.readTree(timeWindow.fillBody(body, SAMPLE_TIME, SAMPLE_TIME));
-        } catch (IOException e) {
-            throw new ConfigException(BODY, body, "Not valid JSON");
-        }
+        return URI.create(timeWindow.fillUrl(urlTemplate, SAMPLE_TIME, SAMPLE_TIME));
     }
 
     private String upper(String key) {
@@ -614,5 +701,10 @@ public class RestSourceConnectorConfig extends AbstractConfig {
         if (value != null && (Integer) value < 1) {
             throw new ConfigException(name, value, "Must be at least 1");
         }
+    }
+
+    private static ConfigDef.Validator enumValues(Class<? extends Enum<?>> type) {
+        String[] names = Arrays.stream(type.getEnumConstants()).map(Enum::name).toArray(String[]::new);
+        return ConfigDef.CaseInsensitiveValidString.in(names);
     }
 }

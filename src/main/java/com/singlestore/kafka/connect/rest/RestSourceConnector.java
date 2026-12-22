@@ -12,8 +12,6 @@ import java.util.Map;
 
 /**
  * Kafka Connect source connector that reads records from a REST API.
- *
- * <p>Use it in SingleStore as {@code LOAD DATA CONNECTOR 'RestSourceConnector'}.
  */
 public class RestSourceConnector extends SourceConnector {
 
@@ -31,8 +29,10 @@ public class RestSourceConnector extends SourceConnector {
         // Fail fast on bad settings, before any task starts.
         RestSourceConnectorConfig config = new RestSourceConnectorConfig(props);
         this.props = new HashMap<>(props);
-        log.info("Starting REST source connector {} for {} (rest.fetch.mode={}, rest.pagination.type={})",
-                version(), config.urlTemplate(), config.fetchMode(), config.paginationType());
+        log.info("Starting REST source connector {} for {} ({}={}, {}={})",
+                version(), config.urlTemplate(),
+                RestSourceConnectorConfig.FETCH_MODE, config.fetchMode(),
+                RestSourceConnectorConfig.PAGINATION_TYPE, config.paginationType());
     }
 
     @Override
@@ -45,7 +45,7 @@ public class RestSourceConnector extends SourceConnector {
         // One endpoint is one stream with one source partition, and two tasks must never emit
         // the same source partition. So exactly one task reads it, whatever tasks.max says.
         if (maxTasks > 1) {
-            log.info("tasks.max is {}, but this connector always uses one task per endpoint", maxTasks);
+            log.warn("tasks.max is {}, but this connector always uses one task per endpoint", maxTasks);
         }
         return List.of(props);
     }

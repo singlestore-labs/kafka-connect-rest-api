@@ -50,7 +50,7 @@ class RestSourceConnectorTest {
 
     @Test
     void isRegisteredForServiceLoaderDiscovery() {
-        // SingleStore finds connectors by short name ('RestSourceConnector') through this registration.
+        // Kafka Connect runtimes discover connectors by short name ('RestSourceConnector') via ServiceLoader.
         assertTrue(ServiceLoader.load(SourceConnector.class).stream()
                 .anyMatch(provider -> provider.type() == RestSourceConnector.class));
     }

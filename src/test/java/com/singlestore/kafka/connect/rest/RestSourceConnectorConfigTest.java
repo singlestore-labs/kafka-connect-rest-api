@@ -35,7 +35,7 @@ class RestSourceConnectorConfigTest {
         assertEquals(Map.of(), config.headers());
         assertEquals(AuthType.NONE, config.authType());
         assertEquals(ResponseFormat.JSON, config.responseFormat());
-        assertEquals("", config.recordsPath());
+        assertTrue(config.recordsPath().isRoot());
         assertEquals(PaginationType.NONE, config.paginationType());
         assertEquals(FetchMode.ONCE, config.fetchMode());
         assertEquals(3_600_000L, config.repeatIntervalMs());
@@ -46,7 +46,7 @@ class RestSourceConnectorConfigTest {
     }
 
     @Test
-    void ignoresSettingsMeantForSingleStore() {
+    void ignoresFrameworkSettings() {
         assertEquals(FetchMode.ONCE, config("tasks.max", "4", "output.value.field", "",
                 "connector.class", "RestSourceConnector").fetchMode());
     }
